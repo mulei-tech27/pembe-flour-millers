@@ -487,22 +487,25 @@ function whatsappOrder() {
     return;
   }
 
-  const lines = cart.map(function(item) {
-    return item.name + ' x' + item.qty +
-      ' (' + item.size + ')';
-  }).join(', ');
+  /* One line per item, each with its own KSh amount */
+  const itemLines = cart.map(function(item) {
+    return item.name + ' (' + item.size + ') x' + item.qty +
+      ' = KSh ' + (item.price * item.qty).toLocaleString();
+  });
 
   const total = cart.reduce(function(s, c) {
     return s + c.price * c.qty;
   }, 0);
 
+  /* The bot looks for WEBSITE_ORDER on the first line
+     and a line starting with "Total:" at the end */
   const msg =
-    'ORDER: ' + lines +
-    ' | Total: KSh ' + total.toLocaleString();
+    'WEBSITE_ORDER\n' +
+    itemLines.join('\n') + '\n' +
+    'Total: KSh ' + total.toLocaleString();
 
   window.open(
-    'https://wa.me/254700721761?text=' +
-    encodeURIComponent(msg),
+    'https://wa.me/254700721761?text=' + encodeURIComponent(msg),
     '_blank'
   );
 }
