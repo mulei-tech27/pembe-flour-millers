@@ -418,9 +418,12 @@ function checkout() {
     '?subject=' + encodeURIComponent(subject) +
     '&body='    + encodeURIComponent(body)
   );
-
-  /* Award points if customer is logged in */
+  /* Award points once, then empty the cart so the
+     same order cannot earn points a second time */
   awardPointsForOrder(total);
+  cart = [];
+  updateCartUI();
+  toggleCart();
 }
 
 /* Award points after checkout */
@@ -492,7 +495,7 @@ function whatsappOrder() {
     return item.name + ' (' + item.size + ') x' + item.qty +
       ' = KSh ' + (item.price * item.qty).toLocaleString();
   });
-
+    
   const total = cart.reduce(function(s, c) {
     return s + c.price * c.qty;
   }, 0);
