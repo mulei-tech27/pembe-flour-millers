@@ -398,10 +398,12 @@ function toggleCart() {
   sidebar.classList.toggle('open', !isOpen);
   overlay.classList.toggle('open', !isOpen);
 }
-
+let checkoutBusy = false;
 function checkout() {
   if (cart.length === 0) { showToast('Your cart is empty!'); return; }
-
+  if (checkoutBusy) return;
+  checkoutBusy = true;
+  setTimeout(function() { checkoutBusy = false; }, 3000);
   const lines = cart.map(function(item) {
     return '• ' + item.name + ' (' + item.size + ') ×' + item.qty +
       ' = KSh ' + (item.price * item.qty).toLocaleString();
