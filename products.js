@@ -1,6 +1,6 @@
 /* ============================================================
    PEMBE FLOUR MILLERS — products.js
-   Now connected to Firebase for live stock levels
+   Firebase stock + cart that stays marked on the product cards
    ============================================================ */
 
 import { loadStock } from './firebase.js';
@@ -93,7 +93,8 @@ const products = [
 let selectedSizes = {};
 let quantities    = {};
 let cart          = [];
-let stockData     = {};  /* ← stores stock from Firebase */
+let stockData     = {};   /* stock from Firebase */
+let checkoutBusy  = false; /* blocks double-click on checkout */
 
 products.forEach(function(p) {
   selectedSizes[p.id] = 0;
@@ -101,12 +102,13 @@ products.forEach(function(p) {
 });
 
 /* ---- STOCK STATUS HELPER ---- */
-/* Returns the stock status for a product */
 function getStockStatus(productName) {
   const info = stockData[productName];
   if (!info) return { status: 'in-stock', label: 'In Stock', stock: 99 };
   if (info.stock === 0) return { status: 'out-of-stock', label: 'Out of Stock', stock: 0 };
-  if (info.stock <= info.lowStockLimit) return { status: 'low-stock', label: 'Low Stock — ' + info.stock + ' left', stock: info.stock };
+  if (info.stock <= info.lowStockLimit) {
+    return { status: 'low-stock', label: 'Low Stock — ' + info.stock + ' left', stock: info.stock };
+  }
   return { status: 'in-stock', label: 'In Stock', stock: info.stock };
 }
 
@@ -130,6 +132,13 @@ function applyAnimations() {
   });
 }
 
+/* ---- HOW MANY OF A PRODUCT ARE IN THE CART (all sizes) ---- */
+function getInCartCount(productId) {
+  return cart
+    .filter(function(c) { return c.id === productId; })
+    .reduce(function(sum, c) { return sum + c.qty; }, 0);
+}
+
 /* ---- RENDER PRODUCTS ---- */
 function renderProducts(list) {
   const countEl = document.getElementById('product-count');
@@ -147,10 +156,12 @@ function renderProducts(list) {
   }
 
   grid.innerHTML = list.map(function(p) {
-    const szIdx  = selectedSizes[p.id] || 0;
-    const price  = p.sizes[szIdx].price;
-    const qty    = quantities[p.id] || 1;
-    const stock  = getStockStatus(p.name);
+    const szIdx   = selectedSizes[p.id] || 0;
+    const price   = p.sizes[szIdx].price;
+    const qty     = quantities[p.id] || 1;
+    const stock   = getStockStatus(p.name);
+    const inCart  = getInCartCount(p.id);
+    const soldOut = stock.status === 'out-of-stock';
 
     const sizeOptions = p.sizes.map(function(s, i) {
       return '<option value="' + i + '"' +
@@ -164,22 +175,21 @@ function renderProducts(list) {
       stock.status === 'out-of-stock' ? '#e24b4a' :
       stock.status === 'low-stock'    ? '#D4A017' : '#3B6D11';
 
-    /* Disable button if out of stock */
-    const btnDisabled = stock.status === 'out-of-stock' ?
-      'disabled style="opacity:0.5;cursor:not-allowed;"' : '';
-    const btnText = stock.status === 'out-of-stock' ?
-      'Out of Stock' : 'Add to Cart';
+    /* Button text and state */
+    const btnText = soldOut
+      ? 'Out of Stock'
+      : (inCart > 0 ? '✓ In cart (' + inCart + ') — Add more' : 'Add to Cart');
 
     return `
-      <div class="product-card" id="card-${p.id}">
+      <div class="product-card ${inCart > 0 ? 'in-cart' : ''}" id="card-${p.id}">
         <img src="${p.image}" alt="${p.name}" class="product-img" loading="lazy">
         <div class="product-info">
+          ${inCart > 0 ? '<span class="in-cart-badge">✓ In your cart: ' + inCart + '</span>' : ''}
           ${p.badge ? '<span class="product-badge">' + p.badge + '</span>' : ''}
           <span class="product-category">${getCategoryLabel(p.category)}</span>
           <h3>${p.name}</h3>
           <p>${p.description}</p>
 
-          <!-- Stock status badge -->
           <span style="
             display:inline-block;
             font-size:11px;
@@ -193,26 +203,30 @@ function renderProducts(list) {
           ">${stock.label}</span>
 
           <span class="product-price">KSh ${price.toLocaleString()}</span>
+
           <div class="qty-row">
             <span class="qty-label">Size:</span>
             <select class="size-select"
               onchange="changeSize(${p.id}, this.value)"
-              ${stock.status === 'out-of-stock' ? 'disabled' : ''}>
+              ${soldOut ? 'disabled' : ''}>
               ${sizeOptions}
             </select>
           </div>
+
           <div class="qty-row">
             <span class="qty-label">Qty:</span>
             <div class="qty-ctrl">
               <button onclick="changeQty(${p.id}, -1)"
-                ${stock.status === 'out-of-stock' ? 'disabled' : ''}>−</button>
+                ${soldOut ? 'disabled' : ''}>−</button>
               <span id="qty-${p.id}">${qty}</span>
               <button onclick="changeQty(${p.id}, +1)"
-                ${stock.status === 'out-of-stock' ? 'disabled' : ''}>+</button>
+                ${soldOut ? 'disabled' : ''}>+</button>
             </div>
           </div>
-          <button class="add-btn" id="btn-${p.id}"
-            onclick="addToCart(${p.id})" ${btnDisabled}>
+
+          <button class="add-btn ${inCart > 0 ? 'added' : ''}" id="btn-${p.id}"
+            onclick="addToCart(${p.id})"
+            ${soldOut ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''}>
             ${btnText}
           </button>
         </div>
@@ -247,13 +261,13 @@ function filterProducts() {
 
   if (sortBy === 'price-asc') {
     filtered.sort(function(a, b) {
-      return a.sizes[selectedSizes[a.id]||0].price -
-             b.sizes[selectedSizes[b.id]||0].price;
+      return a.sizes[selectedSizes[a.id] || 0].price -
+             b.sizes[selectedSizes[b.id] || 0].price;
     });
   } else if (sortBy === 'price-desc') {
     filtered.sort(function(a, b) {
-      return b.sizes[selectedSizes[b.id]||0].price -
-             a.sizes[selectedSizes[a.id]||0].price;
+      return b.sizes[selectedSizes[b.id] || 0].price -
+             a.sizes[selectedSizes[a.id] || 0].price;
     });
   } else if (sortBy === 'name') {
     filtered.sort(function(a, b) { return a.name.localeCompare(b.name); });
@@ -282,12 +296,12 @@ function changeQty(id, delta) {
   const el = document.getElementById('qty-' + id);
   if (el) el.textContent = quantities[id];
 
-  /* Warn the customer if they hit the limit */
   if (quantities[id] >= maxQty && delta > 0) {
     showToast('Maximum available stock is ' + maxQty + ' units');
   }
 }
 
+/* ---- CART ---- */
 function addToCart(id) {
   const product = products.find(function(p) { return p.id === id; });
   const stock   = getStockStatus(product.name);
@@ -329,17 +343,7 @@ function addToCart(id) {
   }
 
   updateCartUI();
-
-  /* Button feedback */
-  const btn = document.getElementById('btn-' + id);
-  if (btn) {
-    btn.textContent = '✓ Added!';
-    btn.classList.add('added');
-    setTimeout(function() {
-      btn.textContent = 'Add to Cart';
-      btn.classList.remove('added');
-    }, 1500);
-  }
+  filterProducts();   /* redraw so the card shows it is in the cart */
 
   showToast(qty + '× ' + product.name + ' (' + size.label + ') added!');
 }
@@ -347,6 +351,7 @@ function addToCart(id) {
 function removeFromCart(index) {
   cart.splice(index, 1);
   updateCartUI();
+  filterProducts();   /* redraw so the mark disappears */
 }
 
 function updateCartUI() {
@@ -398,12 +403,16 @@ function toggleCart() {
   sidebar.classList.toggle('open', !isOpen);
   overlay.classList.toggle('open', !isOpen);
 }
-let checkoutBusy = false;
+
+/* ---- CHECKOUT VIA EMAIL ---- */
 function checkout() {
   if (cart.length === 0) { showToast('Your cart is empty!'); return; }
+
+  /* Ignore a second click for 3 seconds */
   if (checkoutBusy) return;
   checkoutBusy = true;
   setTimeout(function() { checkoutBusy = false; }, 3000);
+
   const lines = cart.map(function(item) {
     return '• ' + item.name + ' (' + item.size + ') ×' + item.qty +
       ' = KSh ' + (item.price * item.qty).toLocaleString();
@@ -415,24 +424,26 @@ function checkout() {
     + lines + '\n\nTotal: KSh ' + total.toLocaleString()
     + '\n\nPlease confirm availability and delivery details.\n\nThank you.';
 
+  /* TODO: replace with the real Pembe email address */
   window.open(
     'mailto:orders@pembeflourmillers.com' +
     '?subject=' + encodeURIComponent(subject) +
     '&body='    + encodeURIComponent(body)
   );
-  /* Award points once, then empty the cart so the
-     same order cannot earn points a second time */
+
+  /* Award points once, then empty the cart */
   awardPointsForOrder(total);
   cart = [];
   updateCartUI();
+  filterProducts();   /* clears the "in cart" marks */
   toggleCart();
 }
 
-/* Award points after checkout */
+/* ---- POINTS ---- */
 async function awardPointsForOrder(total) {
   try {
-    /* Dynamically import Firebase functions */
-    const { getAuth }    = await import("https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js");
+    const { getAuth } =
+      await import("https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js");
     const { getFirestore, doc, getDoc, updateDoc, setDoc } =
       await import("https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js");
     const { initializeApp, getApps } =
@@ -447,16 +458,13 @@ async function awardPointsForOrder(total) {
       appId: "1:776266354891:web:a6ba0359c42331a0370b4e"
     };
 
-    const app  = getApps().length
-      ? getApps()[0]
-      : initializeApp(firebaseConfig);
+    const app  = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
     const auth = getAuth(app);
     const db   = getFirestore(app);
     const user = auth.currentUser;
 
     if (!user) return; /* not logged in — no points */
 
-    /* Get customer profile */
     const docSnap = await getDoc(doc(db, 'customers', user.uid));
     if (!docSnap.exists()) return;
 
@@ -466,12 +474,8 @@ async function awardPointsForOrder(total) {
     const pointsEarned  = isPembeFamily ? basePoints * 2 : basePoints;
     const newPoints     = (data.points || 0) + pointsEarned;
 
-    /* Update points */
-    await updateDoc(doc(db, 'customers', user.uid), {
-      points: newPoints
-    });
+    await updateDoc(doc(db, 'customers', user.uid), { points: newPoints });
 
-    /* Update leaderboard */
     await setDoc(doc(db, 'leaderboard', user.uid), {
       fullName:  data.fullName || 'Member',
       points:    newPoints,
@@ -485,7 +489,7 @@ async function awardPointsForOrder(total) {
   }
 }
 
-/* WhatsApp order button */
+/* ---- ORDER VIA WHATSAPP (to the bot number) ---- */
 function whatsappOrder() {
   if (cart.length === 0) {
     showToast('Add items to your cart first!');
@@ -497,7 +501,7 @@ function whatsappOrder() {
     return item.name + ' (' + item.size + ') x' + item.qty +
       ' = KSh ' + (item.price * item.qty).toLocaleString();
   });
-    
+
   const total = cart.reduce(function(s, c) {
     return s + c.price * c.qty;
   }, 0);
@@ -532,30 +536,25 @@ function preloadImages() {
   });
 }
 
-/* ---- MAKE FUNCTIONS GLOBAL ---- */
-/* Needed because we are using type="module" */
-window.filterProducts  = filterProducts;
-window.changeSize      = changeSize;
-window.changeQty       = changeQty;
-window.addToCart       = addToCart;
-window.removeFromCart  = removeFromCart;
-window.toggleCart      = toggleCart;
-window.checkout        = checkout;
-window.whatsappOrder   = whatsappOrder;
+/* ---- MAKE FUNCTIONS GLOBAL (needed because of type="module") ---- */
+window.filterProducts = filterProducts;
+window.changeSize     = changeSize;
+window.changeQty      = changeQty;
+window.addToCart      = addToCart;
+window.removeFromCart = removeFromCart;
+window.toggleCart     = toggleCart;
+window.checkout       = checkout;
+window.whatsappOrder  = whatsappOrder;
 
 /* ---- START ---- */
-/* Load stock from Firebase first, then render products */
 async function init() {
-  /* Show loading message while fetching stock */
   const grid = document.getElementById('products-grid');
   if (grid) {
     grid.innerHTML = '<p style="color:#7A6A50;padding:20px;">Loading products...</p>';
   }
 
-  /* Fetch stock from Firebase */
   stockData = await loadStock();
 
-  /* Now render products with stock info */
   renderProducts(products);
   preloadImages();
   applyAnimations();
